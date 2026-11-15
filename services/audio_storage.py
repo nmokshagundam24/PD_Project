@@ -1,5 +1,6 @@
 import os
 import io
+import shutil
 import traceback
 import librosa
 import soundfile as sf
@@ -7,9 +8,15 @@ import numpy as np
 from config import AUDIO_STORAGE_DIR, TARGET_SAMPLE_RATE
 
 
-def ensure_storage_dir(participant_id: str) -> str:
+def participant_dir_path(participant_id: str, site: str | None = None) -> str:
+    """audio_storage/<site>/<participant_id>, or audio_storage/<participant_id> for old sessions with no site."""
+    base = os.path.join(AUDIO_STORAGE_DIR, site) if site else AUDIO_STORAGE_DIR
+    return os.path.join(base, participant_id)
+
+
+def ensure_storage_dir(participant_id: str, site: str | None = None) -> str:
     """Create participant directory if it doesn't exist."""
-    participant_dir = os.path.join(AUDIO_STORAGE_DIR, participant_id)
+    participant_dir = participant_dir_path(participant_id, site)
     os.makedirs(participant_dir, exist_ok=True)
     return participant_dir
 
@@ -66,7 +73,7 @@ def _load_audio_bytes(file_content: bytes, sr: int) -> np.ndarray:
     )
 
 
-def save_audio(participant_id: str, task_id: int, task_name: str, file_content: bytes) -> str:
+def save_audio(participant_id: str, task_id: int, task_name: str, file_content: bytes, site: str | None = None) -> str:
     """
     Save uploaded audio to filesystem as a normalized .wav file.
 
@@ -75,7 +82,7 @@ def save_audio(participant_id: str, task_id: int, task_name: str, file_content: 
     - Saves as .wav
     - Returns the saved file path
     """
-    participant_dir = ensure_storage_dir(participant_id)
+    participant_dir = ensure_storage_dir(participant_id, site)
     filename = f"task_{task_id}_{task_name}.wav"
     file_path = os.path.join(participant_dir, filename)
 
@@ -98,3 +105,38 @@ def load_audio(file_path: str) -> tuple[np.ndarray, int]:
     """Load a stored .wav file and return (audio_array, sample_rate)."""
     y, sr = librosa.load(file_path, sr=TARGET_SAMPLE_RATE, mono=True)
     return y, sr
+
+
+def delete_task_audio(participant_id: str, task_id: int, site: str | None = None) -> bool:
+    """Delete audio file(s) for a specific task of a participant."""
+    participant_dir = participant_dir_path(participant_id, site)
+    if not os.path.exists(participant_dir):
+        return False
+
+    deleted = False
+    prefix = f"task_{task_id}_"
+    try:
+        for filename in os.listdir(participant_dir):
+            if filename.startswith(prefix):
+                fpath = os.path.join(participant_dir, filename)
+                if os.path.exists(fpath):
+                    os.remove(fpath)
+                    deleted = True
+                    print(f"  [audio_storage] Discarded task audio: {fpath}")
+    except Exception as e:
+        print(f"  [audio_storage] Error deleting audio for task {task_id}: {e}")
+    return deleted
+
+
+def delete_participant_audio(participant_id: str, site: str | None = None) -> bool:
+    """Delete all audio files and the storage directory for a participant."""
+    participant_dir = participant_dir_path(participant_id, site)
+    if os.path.exists(participant_dir):
+        try:
+            shutil.rmtree(participant_dir)
+            print(f"  [audio_storage] Discarded all audio for participant: {participant_id}")
+            return True
+        except Exception as e:
+            print(f"  [audio_storage] Error deleting participant dir {participant_dir}: {e}")
+    return False
+

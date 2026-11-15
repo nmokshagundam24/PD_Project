@@ -5,6 +5,7 @@ from database import get_db
 from models import Recording, Participant
 from config import TOTAL_TASKS
 from services.majority_vote import compute_majority_vote
+from services.csv_storage import update_master_csv_final
 
 router = APIRouter()
 
@@ -51,6 +52,12 @@ def get_final_result(participant_id: str, db: Session = Depends(get_db)):
     participant.final_prediction = final_label
     participant.final_confidence = avg_confidence
     db.commit()
+
+    # Update master CSV with final prediction and score
+    try:
+        update_master_csv_final(participant_id, final_label, avg_confidence, participant.site)
+    except Exception as csv_err:
+        print(f"[final-result] Warning: could not update master CSV: {csv_err}")
 
     # Build task-level breakdown
     task_results = [

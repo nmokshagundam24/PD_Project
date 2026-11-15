@@ -3,6 +3,7 @@ import secrets
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
+from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 from contextlib import asynccontextmanager
 
@@ -17,12 +18,22 @@ from routes.task import router as task_router
 from routes.result import router as result_router
 
 
+def _ensure_site_column():
+    """create_all() never adds columns to an existing table, so add participants.site once."""
+    cols = {c["name"] for c in inspect(engine).get_columns("participants")}
+    if "site" not in cols:
+        print("Adding 'site' column to participants table...")
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE participants ADD COLUMN site VARCHAR"))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup and shutdown logic."""
     # ── Startup ──
     print("Creating database tables...")
     Base.metadata.create_all(bind=engine)
+    _ensure_site_column()
     print("Loading ML models...")
     load_models()
     print("Server ready.")
@@ -43,10 +54,10 @@ app = FastAPI(
     openapi_url="/openapi.json" if _docs_on else None,
 )
 
-# CORS
+# CORS: allow all origins so local frontend, Vercel, and ngrok can connect
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=CORS_ORIGINS,
+    allow_origins=["*"],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -84,18 +95,20 @@ def admin_db_viewer(token: str = "", db: Session = Depends(get_db)):
         raise HTTPException(status_code=404)
     participants = db.query(Participant).order_by(Participant.created_at.desc()).all()
     recordings = db.query(Recording).order_by(Recording.created_at.desc()).all()
+    site_of = {p.participant_id: (p.site or "(before codes)") for p in participants}
 
     p_rows = ""
     for p in participants:
         pred = {0: "Healthy", 1: "Parkinson's"}.get(p.final_prediction, "—")
         conf = f"{p.final_confidence:.4f}" if p.final_confidence is not None else "—"
-        p_rows += f"<tr><td>{p.id}</td><td><code>{p.participant_id[:12]}…</code></td><td>{pred}</td><td>{conf}</td><td>{p.created_at:%Y-%m-%d %H:%M:%S}</td></tr>"
+        p_rows += f"<tr><td>{p.id}</td><td>{site_of[p.participant_id]}</td><td><code>{p.participant_id[:12]}…</code></td><td>{pred}</td><td>{conf}</td><td>{p.created_at:%Y-%m-%d %H:%M:%S}</td></tr>"
 
     r_rows = ""
     for r in recordings:
         label = {0: "✅ Healthy", 1: "🔴 Parkinson's"}.get(r.label, "—")
         conf = f"{r.confidence:.4f}" if r.confidence is not None else "—"
-        r_rows += f"<tr><td>{r.id}</td><td><code>{r.participant_id[:12]}…</code></td><td>{r.task_id}</td><td>{r.task_name}</td><td>{label}</td><td>{conf}</td><td>{r.created_at:%Y-%m-%d %H:%M:%S}</td></tr>"
+        audio = f"<code>{r.audio_file_path}</code>" if r.audio_file_path else "—"
+        r_rows += f"<tr><td>{r.id}</td><td>{site_of.get(r.participant_id, '—')}</td><td><code>{r.participant_id[:12]}…</code></td><td>{r.task_id}</td><td>{r.task_name}</td><td>{label}</td><td>{conf}</td><td>{audio}</td><td>{r.created_at:%Y-%m-%d %H:%M:%S}</td></tr>"
 
     html = f"""<!DOCTYPE html>
 <html><head><title>PD Admin — DB Viewer</title>
@@ -123,14 +136,14 @@ def admin_db_viewer(token: str = "", db: Session = Depends(get_db)):
 
 <h2>📋 Recordings (model predictions)</h2>
 <table>
-<tr><th>ID</th><th>Participant</th><th>Task</th><th>Task Name</th><th>Prediction</th><th>Confidence</th><th>Time</th></tr>
-{r_rows if r_rows else "<tr><td colspan='7' style='text-align:center'>No recordings yet</td></tr>"}
+<tr><th>ID</th><th>Hospital</th><th>Participant</th><th>Task</th><th>Task Name</th><th>Prediction</th><th>Confidence</th><th>Audio File</th><th>Time</th></tr>
+{r_rows if r_rows else "<tr><td colspan='9' style='text-align:center'>No recordings yet</td></tr>"}
 </table>
 
 <h2>👥 Participants (sessions)</h2>
 <table>
-<tr><th>ID</th><th>Participant</th><th>Final Prediction</th><th>Confidence</th><th>Created</th></tr>
-{p_rows if p_rows else "<tr><td colspan='5' style='text-align:center'>No sessions yet</td></tr>"}
+<tr><th>ID</th><th>Hospital</th><th>Participant</th><th>Final Prediction</th><th>Confidence</th><th>Created</th></tr>
+{p_rows if p_rows else "<tr><td colspan='6' style='text-align:center'>No sessions yet</td></tr>"}
 </table>
 </body></html>"""
     return HTMLResponse(content=html)

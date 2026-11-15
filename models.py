@@ -11,6 +11,7 @@ class Participant(Base):
     participant_id = Column(String, unique=True, index=True, nullable=False)
     final_prediction = Column(Integer, nullable=True)  # 0=Healthy, 1=Parkinson's, null=pending
     final_confidence = Column(Float, nullable=True)
+    site = Column(String, nullable=True, index=True)  # hospital folder; null = sessions from before access codes
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     recordings = relationship("Recording", back_populates="participant")

@@ -41,7 +41,7 @@ MAX_AUDIO_SECONDS = 75
 # Override on the server with env var, e.g.
 #   SITE_CODES={"HOSP1":"hospital_1","HOSP2":"hospital_2"}
 _DEFAULT_SITE_CODES = {
-    "HOSP1": "hospital_1",  # existing hospital
+    "APOLLO_DRBINDU": "hospital_1",  # existing hospital
     "HOSP2": "hospital_2",  # US hospital
 }
 _raw_sites = os.getenv("SITE_CODES")

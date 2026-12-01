@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, Form, HTTPException
 from sqlalchemy.orm import Session
-import uuid
+import secrets
 
 from config import resolve_site
 from database import get_db
@@ -11,6 +11,20 @@ from services.csv_storage import remove_master_csv_participant
 router = APIRouter()
 
 INVALID_CODE_MSG = "Invalid hospital code. Please check the code and try again."
+
+# Participant codes: 6 uppercase characters, leaving out look-alikes (0/O, 1/I/L)
+# so patients can read them out to a doctor without mistakes.
+CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+CODE_LENGTH = 6
+
+
+def _new_participant_code(db: Session) -> str:
+    """Return a random 6-character code not already used by another participant."""
+    for _ in range(20):
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+        if not db.query(Participant).filter(Participant.participant_id == code).first():
+            return code
+    raise HTTPException(status_code=500, detail="Could not generate a participant code. Please try again.")
 
 
 @router.post("/verify-code")
@@ -28,7 +42,7 @@ def start_session(code: str = Form(...), db: Session = Depends(get_db)):
     if not site:
         raise HTTPException(status_code=401, detail=INVALID_CODE_MSG)
 
-    participant_id = str(uuid.uuid4())
+    participant_id = _new_participant_code(db)
 
     participant = Participant(participant_id=participant_id, site=site)
     db.add(participant)
